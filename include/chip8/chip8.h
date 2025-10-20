@@ -9,7 +9,6 @@ class Chip8 {
         uint8_t gfx[64 * 32]; // Graphics system
         uint8_t delay_timer;
         //uint8_t sound_timer;
-        //uint8_t keys[16];
         uint8_t sp;
         uint16_t pc;
         uint16_t stack[16];
@@ -17,6 +16,7 @@ class Chip8 {
         uint16_t opcode;
 
     public:
+        uint8_t keys[16];
         bool draw_flag;
         Chip8();
         void load_rom(const char* filename);

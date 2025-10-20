@@ -7,6 +7,24 @@ const int WINDOW_WIDTH = 640;
 const int WINDOW_HEIGHT = 320; 
 const int SCALE_FACTOR = 10;
 
+const int keymap[16] = {
+    KEY_X,    // 0
+    KEY_ONE,    // 1
+    KEY_TWO,    // 2
+    KEY_THREE,    // 3
+    KEY_Q,    // 4
+    KEY_W,    // 5
+    KEY_E,    // 6
+    KEY_A,    // 7
+    KEY_S,    // 8
+    KEY_D,    // 9
+    KEY_Z,    // A
+    KEY_C,    // B
+    KEY_FOUR,    // C
+    KEY_R,    // D
+    KEY_F,    // E
+    KEY_V     // F
+};
 
 int main(int argc, char* argv[]){
     
@@ -23,6 +41,16 @@ int main(int argc, char* argv[]){
 
 
     while(!WindowShouldClose()){
+
+        // Handle key inputs
+        for(int i = 0; i < 16; i++){
+            if(IsKeyDown(keymap[i])){
+                chip8.keys[i] = 1;
+            } else {
+                chip8.keys[i] = 0;
+            }
+        }
+
         for (int i = 0; i < 8; i++)
         {
             chip8.emulate_cycle();
