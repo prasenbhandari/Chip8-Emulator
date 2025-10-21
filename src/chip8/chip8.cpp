@@ -1,4 +1,5 @@
 #include <cstdint>
+#include <cstdlib>
 #include <iostream>
 #include <fstream>
 #include <raylib.h>
@@ -29,7 +30,7 @@ Chip8::Chip8(){
 
     // Reset timers
     delay_timer = 0;
-    //sound_timer = 0;
+    sound_timer = 0;
 
     // Load fontset
     uint8_t chip8_fontset[80] =
@@ -60,7 +61,8 @@ Chip8::Chip8(){
         keys[i] = 0;
     }
 
-    draw_flag = false;
+    key_wait_reg = -1;  // Not waiting for key
+    key_wait_value = 0;
 }
 
 
@@ -100,7 +102,6 @@ void Chip8::emulate_cycle(){
                 case 0x00E0: // 00E0: Clears the screen
                     for(int i = 0; i < 64 * 32; ++i)
                         gfx[i] = 0;
-                    draw_flag = true;
                     pc += 2;
                     break;
 
@@ -197,16 +198,19 @@ void Chip8::emulate_cycle(){
 
                 case 0x0001: // 8XY1: Set VX = VX OR VY
                     V[reg_x] = V[reg_x] | V[reg_y];
+                    V[0xF] = 0;
                     pc += 2;
                     break;
 
                 case 0x0002: // 8XY2: Set VX = VX AND VY
                     V[reg_x] = V[reg_x] & V[reg_y];
+                    V[0xF] = 0;
                     pc += 2;
                     break;
 
                 case 0x0003: // 8XY3: Set VX = VX XOR VY
                     V[reg_x] = V[reg_x] ^ V[reg_y];
+                    V[0xF] = 0;
                     pc += 2;
                     break;
 
@@ -230,10 +234,10 @@ void Chip8::emulate_cycle(){
                     break;
                 }
 
-                case 0x0006: { // 8XY6: Set VX = VX SHR 1
-                    uint8_t vx = V[reg_x];
-                    V[reg_x] = vx >> 1;
-                    V[0xF] = vx & 0x1;
+                case 0x0006: { // 8XY6: Set VX = VY SHR 1 (original COSMAC VIP behavior)
+                    uint8_t vy = V[reg_y];
+                    V[reg_x] = vy >> 1;
+                    V[0xF] = vy & 0x1;
                     pc += 2;
                     break;
                 }
@@ -248,10 +252,10 @@ void Chip8::emulate_cycle(){
                     break;
                 }
 
-                case 0x000E: { // 8XYE: Set VX = VX SHL 1
-                    uint8_t vx = V[reg_x];
-                    V[reg_x] = vx << 1;
-                    V[0xF] = (vx & 0x80) >> 7;
+                case 0x000E: { // 8XYE: Set VX = VY SHL 1
+                    uint8_t vy = V[reg_y];
+                    V[reg_x] = vy << 1;
+                    V[0xF] = (vy & 0x80) >> 7;
                     pc += 2;
                     break;
                 }
@@ -277,22 +281,41 @@ void Chip8::emulate_cycle(){
             break;
         }
 
+        case 0xB000: { // BNNN: Jump to address NNN + V0
+            pc = (opcode & 0x0FFF) + V[0];
+            break;
+        }
+
+        case 0xC000: { // CXNN: Set VX = random byte AND NN
+            uint8_t reg = (opcode & 0x0F00) >> 8;
+            uint8_t value = opcode & 0x00FF;
+
+            V[reg] = (rand() % 256) & value;
+            pc += 2;
+            break;
+        }
+
         case 0xD000: { // DXYN: Draw sprite at (VX, VY) with width 8 pixels and height N pixels}
             uint8_t x = (opcode & 0x0F00) >> 8;
             uint8_t y = (opcode & 0x00F0) >> 4;
             uint8_t n = (opcode & 0x000F);
 
-            uint8_t x_cord = V[x];
-            uint8_t y_cord = V[y];
+            uint8_t x_cord = V[x] % 64;  // Wrap initial x coordinate
+            uint8_t y_cord = V[y] % 32;  // Wrap initial y coordinate
 
             V[0xF] = 0;
 
             for(int row = 0; row < n; row++){
                 uint8_t sprite_byte = memory[I + row];
+                
+                int pixel_y = y_cord + row;
+                if (pixel_y >= 32) break; // Clip at bottom edge
+                
                 for(int col = 0; col < 8; col++){
                     if (sprite_byte & (0x80 >> col)) {
-                        int pixel_x = (x_cord + col) % 64;
-                        int pixel_y = (y_cord + row) % 32;
+                        int pixel_x = x_cord + col;
+                        if (pixel_x >= 64) break; // Clip at right edge
+                        
                         int screen_index = pixel_x + (pixel_y * 64);
 
                         if (gfx[screen_index] == 1) {
@@ -303,9 +326,6 @@ void Chip8::emulate_cycle(){
                     }
                 }
             }
-
-            draw_flag = true;
-
             pc += 2;
             break;
         }
@@ -339,25 +359,59 @@ void Chip8::emulate_cycle(){
         case 0xF000: {
             uint8_t reg = (opcode & 0x0F00) >> 8;
             switch(opcode & 0x00FF){
-                case 0x000A: { // FX0A: Wait for key press, store the value of the key in VX
+                case 0x0007: { // FX07: Set VX = delay timer value
+                    V[reg] = delay_timer;
+                    pc += 2;
+                    break;
+                }
+
+                case 0x000A: { // FX0A: Wait for key press AND release, store the value of the key in VX
+                    if (key_wait_reg >= 0) {
+                        if (keys[key_wait_value] == 0) {
+                            V[reg] = key_wait_value;
+                            key_wait_reg = -1;
+                            pc += 2;
+                        }
+                        return;
+                    }
+                    
                     bool key_pressed = false;
                     for (int i = 0; i < 16; ++i) {
                         if (keys[i] != 0) {
-                            V[reg] = i;
+                            key_wait_reg = reg;
+                            key_wait_value = i;
                             key_pressed = true;
                             break;
                         }
                     }
-                    // If no key is pressed, return without advancing the pc
+                    
                     if (!key_pressed) {
                         return;
                     }
+                    return;
+                }
+
+                case 0x0015: { // FX15: Set delay timer = VX
+                    delay_timer = V[reg];
+                    pc += 2;
+                    break;
+                }
+
+                case 0x0018: { // FX18: Set sound time = VX
+                    sound_timer = V[reg];
                     pc += 2;
                     break;
                 }
 
                 case 0x001E: { // Set I = I + VX
                     I += V[reg];
+                    pc += 2;
+                    break;
+                }
+
+                case 0x0029: { // FX29: Set I = location of sprite for digit VX
+                    V[reg] &= 0x0F; // Only use lower 4 bits (0-F)
+                    I = 0x50 + (V[reg] * 5); // Each font sprite is 5 bytes
                     pc += 2;
                     break;
                 }
@@ -375,6 +429,7 @@ void Chip8::emulate_cycle(){
                     for (int i = 0; i <= reg; ++i) {
                         memory[I + i] = V[i];
                     }
+                    I = I + reg + 1; // Increment I by X + 1
                     pc += 2;
                     break;
                 }
@@ -383,6 +438,7 @@ void Chip8::emulate_cycle(){
                     for (int i = 0; i <= reg; ++i) {
                         V[i] = memory[I + i];
                     }
+                    I = I + reg + 1; // Increment I by X + 1
                     pc += 2;
                     break;
                 }
@@ -402,4 +458,18 @@ void Chip8::draw(const int SCALE_FACTOR){
             }
         }
     }
+}
+
+void Chip8::update_timers(){
+    if(delay_timer > 0){
+        delay_timer--;
+    }
+
+    if(sound_timer > 0){
+       sound_timer--;
+   }
+}
+
+bool Chip8::is_sound_playing() const {
+    return sound_timer > 0;
 }

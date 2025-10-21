@@ -34,7 +34,32 @@ int main(int argc, char* argv[]){
     }
 
     InitWindow(WINDOW_WIDTH, WINDOW_HEIGHT, "CHIP-8 Emulator");
+    InitAudioDevice(); // Initialize audio
     SetTargetFPS(60);
+
+    // Try to load beep sound from multiple possible locations
+    Sound beepSound = {0};
+    const char* possiblePaths[] = {
+        "assets/beep.wav",           // When running from project root
+        "../assets/beep.wav",        // When running from build/
+        "./beep.wav",                // When beep.wav is in current dir
+        "../beep.wav"                // One level up
+    };
+    
+    bool soundLoaded = false;
+    for (int i = 0; i < 4; i++) {
+        if (FileExists(possiblePaths[i])) {
+            beepSound = LoadSound(possiblePaths[i]);
+            if (IsSoundValid(beepSound)) {
+                soundLoaded = true;
+                break;
+            }
+        }
+    }
+    
+    if (!soundLoaded) {
+        std::cerr << "Warning: Could not load beep.wav. Sound will not work." << std::endl;
+    }
 
     Chip8 chip8;
     chip8.load_rom(argv[1]);
@@ -46,6 +71,7 @@ int main(int argc, char* argv[]){
         for(int i = 0; i < 16; i++){
             if(IsKeyDown(keymap[i])){
                 chip8.keys[i] = 1;
+                // std::cout << "Key " << i << " pressed!" << std::endl;
             } else {
                 chip8.keys[i] = 0;
             }
@@ -56,18 +82,31 @@ int main(int argc, char* argv[]){
             chip8.emulate_cycle();
         }
 
-        if (chip8.draw_flag){
-            BeginDrawing();
-            ClearBackground(BLACK);
+        chip8.update_timers();
 
-            chip8.draw(SCALE_FACTOR);
-
-            EndDrawing();
-            chip8.draw_flag = false;
+        // Handle sound
+        if (chip8.is_sound_playing()) {
+            if (!IsSoundPlaying(beepSound)) {
+                PlaySound(beepSound);
+            }
+        } else {
+            if (IsSoundPlaying(beepSound)) {
+                StopSound(beepSound);
+            }
         }
+
+        BeginDrawing();
+        ClearBackground(BLACK);
+        
+        chip8.draw(SCALE_FACTOR);
+        
+        EndDrawing();
         
     }
 
+    // Cleanup
+    UnloadSound(beepSound);
+    CloseAudioDevice();
     CloseWindow();
     return 0;
 
